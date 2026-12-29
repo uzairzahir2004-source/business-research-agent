@@ -62,10 +62,56 @@ function GuardrailsView({ status, refresh, updateConfig, updateTool, runDemo, re
   )
 }
 
+function EvaluationView({ evaluation, questions, runEvaluation, loading }) {
+  const summary = evaluation?.summary
+  const results = evaluation?.results || []
+  return (
+    <section className="evaluation-page">
+      <div className="evaluation-heading">
+        <div><p className="eyebrow">QUEST 3</p><h1>Agent Evaluation</h1></div>
+        <div className="heading-actions">
+          <a className="csv-button" href="/api/evaluation/export.csv" download>Download CSV</a>
+          <button type="button" className="demo-button" disabled={loading} onClick={runEvaluation}>{loading ? 'Running 10 tasks…' : 'Run 10-question evaluation'}</button>
+        </div>
+      </div>
+      <div className="metrics-grid evaluation-metrics">
+        <article><span>Total questions</span><strong>{summary?.totalQuestions ?? questions.length}</strong><small>Exactly ten evaluation tasks</small></article>
+        <article><span>Overall accuracy</span><strong>{summary ? `${summary.overallAccuracy.toFixed(1)}%` : 'Unavailable'}</strong><small>Mean task score</small></article>
+        <article><span>Average cost</span><strong>{summary ? `$${summary.averageEstimatedCost.toFixed(6)}` : 'Unavailable'}</strong><small>Estimated, not billed</small></article>
+        <article><span>Average time</span><strong>{summary ? `${(summary.averageExecutionTimeMs / 1000).toFixed(2)}s` : 'Unavailable'}</strong><small>Actual measured execution</small></article>
+      </div>
+      {summary && <div className="evaluation-summary">
+        <article><span>Completed</span><strong>{summary.completedQuestions}</strong></article>
+        <article><span>Failed / blocked</span><strong>{summary.failedQuestions}</strong></article>
+        <article><span>Citation coverage</span><strong>{summary.citationCoverage.toFixed(1)}%</strong></article>
+        <article><span>Unsupported claims</span><strong>{summary.unsupportedClaims}</strong></article>
+        <article><span>Total estimated cost</span><strong>${summary.totalEstimatedCost.toFixed(6)}</strong></article>
+      </div>}
+      <div className="evaluation-table">
+        <div className="table-head"><span>ID</span><span>Company</span><span>Question</span><span>Score</span><span>Citations</span><span>Status</span><span>Time</span></div>
+        {results.length ? results.map((result) => (
+          <div className="table-row" key={result.questionId}>
+            <span>{result.questionId}</span><strong>{result.company}</strong><p>{result.question}</p>
+            <span className="score">{result.accuracyScore}</span><span>{result.citationCoverage}%</span>
+            <span className={`state ${result.executionStatus}`}>{result.executionStatus}</span>
+            <span>{(result.executionTimeMs / 1000).toFixed(2)}s</span>
+          </div>
+        )) : <div className="empty-table">Run the evaluation to collect actual agent results.</div>}
+      </div>
+      {results.length > 0 && <article className="evaluation-report"><h2>Evaluation Report</h2><p>{summary.completedQuestions} of 10 tasks completed. Overall accuracy was {summary.overallAccuracy.toFixed(1)}%. Average measured execution time was {(summary.averageExecutionTimeMs / 1000).toFixed(2)} seconds. Citation coverage averaged {summary.citationCoverage.toFixed(1)}%. The application identified {summary.unsupportedClaims} unverified-information flags. Cost values are estimates, not provider-billed amounts.</p></article>}
+    </section>
+  )
+}
+
 function App() {
   const [company, setCompany] = useState('')
   const [view, setView] = useState('research')
   const [guardrails, setGuardrails] = useState(null)
+  const [evaluation, setEvaluation] = useState(null)
+  const [evaluationQuestions, setEvaluationQuestions] = useState([])
+  const [evaluating, setEvaluating] = useState(false)
+  const [history, setHistory] = useState([])
+  const [dashboard, setDashboard] = useState(null)
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -75,6 +121,8 @@ function App() {
 
   useEffect(() => () => clearInterval(timerRef.current), [])
   useEffect(() => { refreshGuardrails() }, [])
+  useEffect(() => { refreshEvaluation() }, [])
+  useEffect(() => { refreshHistoryAndDashboard() }, [])
 
   async function refreshGuardrails() {
     try {
@@ -82,6 +130,47 @@ function App() {
       if (response.ok) setGuardrails(await response.json())
     } catch {
       setGuardrails(null)
+    }
+  }
+
+  async function refreshEvaluation() {
+    try {
+      const [questionsResponse, latestResponse] = await Promise.all([
+        fetch('/api/evaluation/questions'),
+        fetch('/api/evaluation/latest'),
+      ])
+      if (questionsResponse.ok) {
+        const data = await questionsResponse.json()
+        setEvaluationQuestions(data.questions || [])
+      }
+      if (latestResponse.ok) setEvaluation(await latestResponse.json())
+    } catch {
+      setEvaluation({ status: 'not_run', summary: null, results: [] })
+    }
+  }
+
+  async function runEvaluation() {
+    setEvaluating(true)
+    try {
+      const response = await fetch('/api/evaluation/run', { method: 'POST' })
+      if (response.ok) setEvaluation(await response.json())
+    } finally {
+      setEvaluating(false)
+      await refreshHistoryAndDashboard()
+    }
+  }
+
+  async function refreshHistoryAndDashboard() {
+    try {
+      const [historyResponse, dashboardResponse] = await Promise.all([
+        fetch('/api/history'),
+        fetch('/api/dashboard'),
+      ])
+      if (historyResponse.ok) setHistory((await historyResponse.json()).tasks || [])
+      if (dashboardResponse.ok) setDashboard(await dashboardResponse.json())
+    } catch {
+      setHistory([])
+      setDashboard(null)
     }
   }
 
@@ -205,6 +294,8 @@ function App() {
         <div className="nav-tabs">
           <button type="button" className={view === 'research' ? 'active' : ''} onClick={() => setView('research')}>Research</button>
           <button type="button" className={view === 'guardrails' ? 'active' : ''} onClick={() => setView('guardrails')}>Guardrails</button>
+          <button type="button" className={view === 'evaluation' ? 'active' : ''} onClick={() => setView('evaluation')}>Evaluation</button>
+          <button type="button" className={view === 'history' ? 'active' : ''} onClick={() => setView('history')}>History</button>
         </div>
       </nav>
       <section className="workspace">
@@ -217,6 +308,33 @@ function App() {
             runDemo={runDemo}
             resolveApproval={resolveApproval}
           />
+        ) : view === 'evaluation' ? (
+          <EvaluationView
+            evaluation={evaluation}
+            questions={evaluationQuestions}
+            runEvaluation={runEvaluation}
+            loading={evaluating}
+          />
+        ) : view === 'history' ? (
+          <section className="history-page">
+            <div className="evaluation-heading"><div><p className="eyebrow">DATA CENTER</p><h1>Research History & Dashboard</h1></div></div>
+            {dashboard && <div className="metrics-grid">
+              <article><span>Total tasks</span><strong>{dashboard.totalResearchTasks}</strong><small>Persisted research tasks</small></article>
+              <article><span>Completed</span><strong>{dashboard.completedTasks}</strong><small>Successfully finished</small></article>
+              <article><span>Failed / blocked</span><strong>{dashboard.failedTasks}</strong><small>Requires investigation</small></article>
+              <article><span>Pending approvals</span><strong>{dashboard.pendingApprovals}</strong><small>Human decisions</small></article>
+            </div>}
+            <div className="history-table">
+              <div className="table-head history-head"><span>Company</span><span>Status</span><span>Created</span><span>Estimated cost</span></div>
+              {history.length ? history.map((task) => (
+                <div className="table-row history-row-table" key={task.id}>
+                  <strong>{task.company}</strong><span className={`state ${task.status}`}>{task.status}</span>
+                  <span>{new Date(task.createdAt).toLocaleString()}</span>
+                  <span>${(task.execution?.estimatedCostUsd || 0).toFixed(4)}</span>
+                </div>
+              )) : <div className="empty-table">No persisted research tasks yet.</div>}
+            </div>
+          </section>
         ) : (
         <>
         <aside className="sidebar">

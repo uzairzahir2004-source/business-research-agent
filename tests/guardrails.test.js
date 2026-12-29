@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { GuardrailEngine } from '../server/guardrails.js'
+import { evaluationQuestions, evaluateActualAnswer } from '../server/evaluation.js'
 
 test('step limit stops execution after configured steps', () => {
   const engine = new GuardrailEngine()
@@ -65,4 +66,25 @@ test('approval approve grants explicit execution consent', () => {
   const approved = engine.resolveApproval(pending.approval.id, 'approve')
   assert.equal(approved.status, 'approved')
   assert.equal(engine.executions.find((item) => item.id === execution.id).status, 'running')
+})
+
+test('evaluation dataset contains exactly ten real-company questions', () => {
+  assert.equal(evaluationQuestions.length, 10)
+  assert.equal(new Set(evaluationQuestions.map((item) => item.id)).size, 10)
+})
+
+test('evaluation scoring uses generated evidence and reports missing sources', () => {
+  const question = evaluationQuestions[0]
+  const report = {
+    overview: { description: 'Microsoft technology company with Microsoft 365 and Azure', industry: 'Technology', products: ['Cloud'] },
+    targetCustomers: ['Organizations'],
+    onlinePresence: { website: 'https://www.microsoft.com', observations: 'Official Microsoft website' },
+    businessAnalysis: { businessModel: 'Subscription', positioning: 'Cloud leader' },
+    growthIdeas: [{ opportunity: 'Growth', action: 'Action', benefit: 'Benefit', implementation: 'Steps' }, { opportunity: 'Growth 2' }, { opportunity: 'Growth 3' }],
+    sources: [{ url: 'https://www.microsoft.com' }],
+    unverified: ['Financial details unavailable'],
+  }
+  const result = evaluateActualAnswer(question, report)
+  assert.ok(result.accuracyScore >= 0 && result.accuracyScore <= 100)
+  assert.equal(result.citationCoverage, 65)
 })

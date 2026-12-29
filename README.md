@@ -113,3 +113,15 @@ Approve or reject the pending demonstration in the dashboard. Rejection cancels 
 - `POST /api/guardrails/approvals/:id/:decision` - approve or reject by ID
 
 All enforcement is performed in `server/guardrails.js` and applied before paid or external operations.
+
+## Quest 3 Evaluation
+
+Open **Evaluation** in the dashboard or call:
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/evaluation/run
+```
+
+The system executes exactly ten real-company questions through the same guarded research pipeline. Results are persisted in `data/business-agent.db`, exposed at `/api/evaluation/latest`, and downloadable as CSV from `/api/evaluation/export.csv`.
+
+Scores combine matched key facts, citation coverage, and report completeness. They are rubric-based measurements, not proof of provider-level factual perfection. Token values and costs are estimates unless provider usage metadata is added.
