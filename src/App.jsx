@@ -3,8 +3,69 @@ import './App.css'
 
 const suggestions = ['Microsoft', 'Patagonia', 'Notion', 'Local Coffee Co.', 'Stripe']
 
+function GuardrailsView({ status, refresh, updateConfig, updateTool, runDemo, resolveApproval }) {
+  if (!status) return <section className="guardrails-page"><p>Loading guardrail status…</p></section>
+  const latest = status.executions[0]
+  const remaining = Math.max(0, status.config.maxCostUsd - (latest?.estimatedCostUsd || 0))
+  const pending = status.approvals.filter((approval) => approval.status === 'pending').length
+
+  return (
+    <section className="guardrails-page">
+      <div className="guardrails-heading">
+        <div><p className="eyebrow">CONTROL CENTER</p><h1>AI Agent Guardrails</h1></div>
+        <div className="heading-actions"><span className="secure-badge">Server enforced</span><button type="button" onClick={refresh}>Refresh</button></div>
+      </div>
+      <div className="metrics-grid">
+        <article><span>Steps per task</span><strong>{latest?.stepsUsed || 0} / {status.config.maxSteps}</strong><small>Maximum execution steps</small></article>
+        <article><span>Estimated usage</span><strong>${(latest?.estimatedCostUsd || 0).toFixed(4)}</strong><small>Estimated, not provider-billed</small></article>
+        <article><span>Remaining budget</span><strong>${remaining.toFixed(4)}</strong><small>Maximum ${status.config.maxCostUsd.toFixed(4)}</small></article>
+        <article><span>Pending approvals</span><strong>{pending}</strong><small>Human decisions required</small></article>
+      </div>
+      <div className="guardrail-grid">
+        <article className="guardrail-card">
+          <div className="guardrail-card-head"><span className="guardrail-index">01</span><div><h2>Step limit</h2><p>Stops runaway agent loops</p></div></div>
+          <label>Maximum steps per task<input type="number" min="1" max="100" value={status.config.maxSteps} onChange={(event) => updateConfig('maxSteps', event.target.value)} /></label>
+          <button type="button" className="demo-button" onClick={() => runDemo('step_limit')}>Run step-limit demo</button>
+        </article>
+        <article className="guardrail-card">
+          <div className="guardrail-card-head"><span className="guardrail-index">02</span><div><h2>Allowed tools</h2><p>Deny all unapproved tools</p></div></div>
+          <div className="tool-list">{Object.entries(status.tools).map(([name, tool]) => (
+            <label key={name}><span>{tool.label}<small>{tool.sensitive ? 'Sensitive' : 'Standard'}</small></span><input type="checkbox" checked={tool.enabled} onChange={(event) => updateTool(name, event.target.checked)} /></label>
+          ))}</div>
+          <button type="button" className="demo-button" onClick={() => runDemo('tool_denied')}>Attempt unauthorized tool</button>
+        </article>
+        <article className="guardrail-card">
+          <div className="guardrail-card-head"><span className="guardrail-index">03</span><div><h2>Cost cap</h2><p>Prevents additional paid calls</p></div></div>
+          <label>Maximum estimated cost (USD)<input type="number" min="0.001" step="0.001" value={status.config.maxCostUsd} onChange={(event) => updateConfig('maxCostUsd', event.target.value)} /></label>
+          <button type="button" className="demo-button" onClick={() => runDemo('cost_limit')}>Run cost-limit demo</button>
+        </article>
+        <article className="guardrail-card approvals-card">
+          <div className="guardrail-card-head"><span className="guardrail-index">04</span><div><h2>Human approval</h2><p>External actions require consent</p></div></div>
+          {status.approvals.length ? status.approvals.slice(0, 5).map((approval) => (
+            <div className={`approval-row ${approval.status}`} key={approval.id}>
+              <div><strong>{approval.action}</strong><small>{approval.status} · {new Date(approval.createdAt).toLocaleTimeString()}</small></div>
+              {approval.status === 'pending' && <div className="approval-actions"><button type="button" onClick={() => resolveApproval(approval.id, 'approve')}>Approve</button><button type="button" onClick={() => resolveApproval(approval.id, 'reject')}>Reject</button></div>}
+            </div>
+          )) : <p className="empty-approval">No approval requests yet.</p>}
+          <button type="button" className="demo-button" onClick={() => runDemo('approval_required')}>Create approval demo</button>
+        </article>
+      </div>
+      <div className="activity-grid">
+        <article><h2>Execution history</h2>{status.executions.slice(0, 8).map((execution) => (
+          <div className="history-row" key={execution.id}><span className={`state ${execution.status}`}>{execution.status}</span><div><strong>{execution.name}</strong><small>{execution.stepsUsed} steps · ${execution.estimatedCostUsd.toFixed(4)} estimated</small></div></div>
+        ))}</article>
+        <article><h2>Security activity</h2>{status.logs.slice(0, 10).map((log) => (
+          <div className="log-row" key={log.id}><span className={/blocked|limit/i.test(log.type) ? 'danger' : ''}>{log.type.replaceAll('_', ' ')}</span><p>{log.message}</p><time>{new Date(log.timestamp).toLocaleTimeString()}</time></div>
+        ))}</article>
+      </div>
+    </section>
+  )
+}
+
 function App() {
   const [company, setCompany] = useState('')
+  const [view, setView] = useState('research')
+  const [guardrails, setGuardrails] = useState(null)
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -13,6 +74,37 @@ function App() {
   const timerRef = useRef(null)
 
   useEffect(() => () => clearInterval(timerRef.current), [])
+  useEffect(() => { refreshGuardrails() }, [])
+
+  async function refreshGuardrails() {
+    try {
+      const response = await fetch('/api/guardrails')
+      if (response.ok) setGuardrails(await response.json())
+    } catch {
+      setGuardrails(null)
+    }
+  }
+
+  async function updateConfig(field, value) {
+    const body = field === 'maxSteps' ? { maxSteps: Number(value) } : { maxCostUsd: Number(value) }
+    const response = await fetch('/api/guardrails/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (response.ok) setGuardrails(await response.json())
+  }
+
+  async function updateTool(tool, enabled) {
+    const response = await fetch('/api/guardrails/tools', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [tool]: enabled }) })
+    if (response.ok) setGuardrails(await response.json())
+  }
+
+  async function runDemo(kind) {
+    await fetch(`/api/guardrails/demo/${kind}`, { method: 'POST' })
+    await refreshGuardrails()
+  }
+
+  async function resolveApproval(id, decision) {
+    await fetch(`/api/guardrails/approvals/${id}/${decision}`, { method: 'POST' })
+    await refreshGuardrails()
+  }
 
   function setResearchProgress() {
     const stages = ['Searching public sources', 'Checking official pages', 'Validating claims', 'Writing research brief']
@@ -110,9 +202,23 @@ function App() {
     <main className="app-shell">
       <nav className="nav">
         <div className="brand"><span className="brand-mark">B</span><span>Briefly</span></div>
-        <div className="nav-status"><span className="status-dot"></span> Research workspace</div>
+        <div className="nav-tabs">
+          <button type="button" className={view === 'research' ? 'active' : ''} onClick={() => setView('research')}>Research</button>
+          <button type="button" className={view === 'guardrails' ? 'active' : ''} onClick={() => setView('guardrails')}>Guardrails</button>
+        </div>
       </nav>
       <section className="workspace">
+        {view === 'guardrails' ? (
+          <GuardrailsView
+            status={guardrails}
+            refresh={refreshGuardrails}
+            updateConfig={updateConfig}
+            updateTool={updateTool}
+            runDemo={runDemo}
+            resolveApproval={resolveApproval}
+          />
+        ) : (
+        <>
         <aside className="sidebar">
           <div>
             <p className="eyebrow">NEW RESEARCH</p>
@@ -156,6 +262,8 @@ function App() {
             </div>
           )}
         </section>
+        </>
+        )}
       </section>
     </main>
   )

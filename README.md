@@ -11,6 +11,8 @@ A polished full-stack web application that researches a business using public we
 - Cited sources and a dedicated unverified-information section
 - Copy, downloadable HTML report, clear/reset, loading, and error states
 - Responsive desktop and mobile interface
+- Central server-side guardrails for execution steps, tools, cost, and human approval
+- Interactive guardrail dashboard and four runnable demonstrations
 
 ## Technology
 
@@ -78,3 +80,36 @@ tests/               Automated tests
 - The application does not independently validate every snippet as authoritative.
 - Target customers and growth recommendations are explicitly AI-generated analysis.
 - HTML reports are printable and can be saved as PDF from the browser print dialog.
+
+## AI Agent Guardrails
+
+Open **Guardrails** in the dashboard to configure and demonstrate the server-side controls.
+
+### Configuration
+
+- `GUARDRAIL_MAX_STEPS` - maximum execution steps per task (default 8)
+- `GUARDRAIL_MAX_COST_USD` - estimated cost budget per task (default 0.25 USD)
+- `GUARDRAIL_COST_PER_TOKEN_USD` - simulated cost estimate per token (default 0.000002 USD)
+
+The cost value is an estimate used for budget control. It is not the provider-billed amount.
+
+### Demonstrations
+
+The dashboard provides four demos:
+
+1. **Step-limit demo** - temporarily reduces the limit to 2 and runs four steps.
+2. **Unauthorized-tool demo** - attempts an unregistered `shell_execute` tool.
+3. **Cost-limit demo** - submits an estimated call that exceeds a temporarily reduced budget.
+4. **Human-approval demo** - creates a pending approval for a simulated publication action.
+
+Approve or reject the pending demonstration in the dashboard. Rejection cancels execution. Timeouts and missing decisions never count as approval.
+
+### Security APIs
+
+- `GET /api/guardrails` - read configuration, tools, executions, approvals, and logs
+- `PUT /api/guardrails/config` - update step or cost limits
+- `PUT /api/guardrails/tools` - enable or disable tools
+- `POST /api/guardrails/demo/:kind` - run a named simulation
+- `POST /api/guardrails/approvals/:id/:decision` - approve or reject by ID
+
+All enforcement is performed in `server/guardrails.js` and applied before paid or external operations.
